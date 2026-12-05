@@ -118,19 +118,20 @@ static long check_perms(struct krequest* kreq){
 
         if(kbuf_idx >= CHALL_KBUFS_MAX_SIZE)
             return -EINVAL;
-
+        //check index
             
         if (kbufs[kbuf_idx].status == KBUF_FREE)
             return 0;
-
+        //check index buf xem có đang free không
         if(kreq->uid == 0 && kreq->gid == 0)
             return 0;
-
+        //neu uid = 0 thi tra 0??
         if (kbufs[kbuf_idx].uid != kreq->uid ||
             kbufs[kbuf_idx].gid != kreq->gid ||
             kbufs[kbuf_idx].pid != kreq->pid)
             return -EPERM;
         break;
+        //nếu sai quyền thì trả errcode
     default:
         return -EINVAL;
     }
@@ -187,17 +188,17 @@ handler_exit:
 static long request_add(struct urequest* ureq)
 {
     long fidx, i;
-    
+    //khai báo free index và index
     for (i = 0, fidx = -1; i < CHALL_KREQUESTS_MAX_SIZE; ++i) {
         if (krequests[i].status == REQ_FREE){
             fidx = i;
             break;
         }
     }
-
+    //duyệt xem có cái nào free thì allocate luôn cái đó
     if(fidx == -1)
         return fidx;
-    
+    //duyệt thất bại thì trả errcode
     switch (ureq->type) {
     case TYPE_READ:
     case TYPE_WRITE:
@@ -212,43 +213,65 @@ static long request_add(struct urequest* ureq)
     default:
         return -1;
     }
-
+    //tạo req, lấy từng cái req của user để cho vào kernel req
     ureq->req_idx = fidx;
-
+    //trả về vị trí của request vừa được đăng ký trong mảng krequests
     return 0;
 }
 
-static long chall_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
+static long chall_ioctl(
+    struct file *filep, 
+    //open() dev sẽ trả về 1 struct file đại diện cho lần mở file này
+    //chương trình tìm fd  
+    unsigned int cmd, 
+    //request cmd nhận nguyên CMD_REQUEST
+    unsigned long arg
+    //arg nhận &request bên userland
+    //tương ứng với ioctl(fd, CMD_REQUEST, &req); bên userland
+)
 {
     struct urequest ureq;
+    //khai báo user_request
     long r = 0;
 
     mutex_lock(&chall_ctx_mutex);
+    //khai báo khóa mutex 
+    /*
+    mutex là một cơ chế khóa, đảm bảo tại một thời điểm chỉ có một thread được truy cập
+    vào vùng tài nguyên cần bảo vệ
+    DEFINE_MUTEX(lock): khai báo và khởi tạo mutex.
+    mutex_lock(&lock): chiếm khóa. Nếu thread khác đang giữ khóa, thread hiện tại phải chờ.
+    mutex_unlock(&lock): giải phóng khóa để thread khác có thể chiếm khóa.
+    */
 
     if (copy_from_user(&ureq, (struct urequest *)arg, sizeof(struct urequest)) != 0){
         r = -EFAULT;
         goto ioctl_exit;
     }
-    
+    //copy user_request vào biến arg của kernel
     switch (cmd) {
     case IOCTL_CHALL_ADD_REQUEST:
+        //add req
         if (request_add(&ureq) != 0){
             r = -ENOSPC;
             goto ioctl_exit;
         }
+        //nếu fail thì trả err
         
         if (copy_to_user((struct urequest * )arg, &ureq, sizeof(struct urequest)) != 0){
             r = -EFAULT;
             goto ioctl_exit;
         }
-
+        //trả lại data
         break;
     case IOCTL_CHALL_SET_WORK:
+        //check xem có phải là req set không
         if (ureq.type != TYPE_SET_WORK || ureq.info.work.kreq_idx >= CHALL_KREQUESTS_MAX_SIZE){
             r = -EINVAL;
             goto ioctl_exit;
-        }        
-        /* Set async work*/
+        }
+
+        //set work
         INIT_DELAYED_WORK(&krequests[ureq.info.work.kreq_idx].dwork, request_handler);
         schedule_delayed_work(&krequests[ureq.info.work.kreq_idx].dwork, msecs_to_jiffies(ureq.info.work.time));
         break;
@@ -258,6 +281,7 @@ static long chall_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
 
 ioctl_exit:
     mutex_unlock(&chall_ctx_mutex);
+    //bỏ mutex
     return r;
 }
 
